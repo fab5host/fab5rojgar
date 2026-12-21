@@ -1,10 +1,10 @@
-
-name: FAB5HOST Automatic Vacancy Update
+name: FAB5HOST Automatic Vacancy Updates
 
 on:
-  schedule:
-    - cron: "15,45 * * * *"
   workflow_dispatch:
+  schedule:
+    # 08:00 and 18:00 India time (UTC+5:30)
+    - cron: '30 2,12 * * *'
 
 permissions:
   contents: write
@@ -12,26 +12,27 @@ permissions:
 jobs:
   update-vacancies:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Website
+      - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Python
+        with:
+          fetch-depth: 0
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-
-      - name: Install Requirements
+          python-version: '3.11'
+      - name: Install dependencies
         run: pip install -r requirements.txt
-
-      - name: Run Vacancy Scraper
-        run: python scraper.py
-
-      - name: Save Updated Pages
+      - name: Import Google Sheet and check RSS sources
+        run: python auto_scraper.py
+      - name: Save updated vacancy data
         run: |
-          git config user.name "FAB5HOST Bot"
-          git config user.email "actions@github.com"
-          git add auto_jobs
-          git diff --cached --quiet || git commit -m "Automatic vacancy update"
-          git push
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add jobs.json auto_jobs pages
+          if ! git diff --cached --quiet; then
+            git commit -m "Update FAB5HOST vacancy data"
+            git push
+          else
+            echo "No new vacancy data to commit."
+          fi
