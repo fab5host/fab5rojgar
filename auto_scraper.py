@@ -1,385 +1,256 @@
-import os
-import re
-import json
-import html
-import hashlib
-import time
+import os, re, json, html, hashlib, time, csv, io
 from datetime import datetime, timezone
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 from pathlib import Path
-
-import requests
-import feedparser
+import requests, feedparser
 from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).parent
 OUT = ROOT / "auto_jobs"
-PAGES = OUT / "pages"
+PAGES = ROOT / "pages"
 OUT.mkdir(exist_ok=True)
 PAGES.mkdir(exist_ok=True)
-
-ROOT_JSON_FILE = ROOT / "jobs.json"
-OUT_JSON_FILE = OUT / "jobs.json"
+JSON_FILE = ROOT / "jobs.json"
 INDEX_FILE = OUT / "index.html"
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "en-IN,en;q=0.9",
-}
-
-DIRECT_FEEDS = [
-    "https://www.freejobalert.com/feed/",
-    "https://sarkariresult.com.cm/feed/",
-    "https://news.google.com/rss/search?q=government+jobs+recruitment+notification+India+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
-    "https://news.google.com/rss/search?q=SSC+UPSC+Railway+Bank+Police+admit+card+result+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
+SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "16iJ8tqS23yQ6bEaxcHDBYo6_HinuJjXh8xiyv2P-XY8")
+SHEET_GID = os.getenv("GOOGLE_SHEET_GID", "0")
+SHEET_CSV_URL = os.getenv("GOOGLE_SHEET_CSV_URL", f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={SHEET_GID}")
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; FAB5HOST-Vacancy-Monitor/3.0)"}
+SEARCHES = [
+    'site:gov.in recruitment notification 2026',
+    'site:nic.in recruitment notification 2026',
+    'site:gov.in admit card result answer key 2026',
+    'site:nic.in admit card result answer key 2026',
 ]
-
-OFFICIAL_DOMAINS = {
-    "ssc.gov.in",
-    "upsc.gov.in",
-    "nta.ac.in",
-    "ibps.in",
-    "rrbapply.gov.in",
-    "indianrailways.gov.in",
-    "joinindianarmy.nic.in",
-    "joinindiannavy.gov.in",
-    "agnipathvayu.cdac.in",
-    "drdo.gov.in",
-    "esic.gov.in",
-    "epfindia.gov.in",
-    "indiapost.gov.in",
-    "sbi.co.in",
-    "hssc.gov.in",
-    "hpsc.gov.in",
-    "psc.gov.in",
-}
-
-BLOCKED_PUBLIC_DOMAINS = {
-    "freejobalert.com",
-    "sarkariresult.com",
-    "sarkariresult.com.cm",
-}
+BLOCKED_PUBLIC_DOMAINS = {"freejobalert.com", "sarkariresult.com", "sarkariresult.com.cm"}
+OFFICIAL_DOMAINS = {"ssc.gov.in","upsc.gov.in","nta.ac.in","ibps.in","rrbapply.gov.in","indianrailways.gov.in","joinindianarmy.nic.in","joinindiannavy.gov.in","agnipathvayu.cdac.in","drdo.gov.in","esic.gov.in","epfindia.gov.in","indiapost.gov.in","sbi.co.in","hssc.gov.in","hpsc.gov.in"}
 
 
 def clean_text(value):
-    value = html.unescape(value or "")
-    value = re.sub(r"\s+", " ", value)
-    return value.strip()
-
+    return re.sub(r"\s+", " ", html.unescape(str(value or ""))).strip()
 
 def domain(url):
-    try:
-        return urlparse(url).netloc.lower().replace("www.", "")
-    except Exception:
-        return ""
-
+    try: return urlparse(url).netloc.lower().split(":")[0].removeprefix("www.")
+    except Exception: return ""
 
 def is_blocked(url):
-    d = domain(url)
-    return any(d == x or d.endswith("." + x) for x in BLOCKED_PUBLIC_DOMAINS)
-
+    d=domain(url); return any(d == x or d.endswith("."+x) for x in BLOCKED_PUBLIC_DOMAINS)
 
 def is_official(url):
-    d = domain(url)
-    if not d or is_blocked(url):
-        return False
-    if d in OFFICIAL_DOMAINS:
-        return True
-    if d.endswith(".gov.in") or d.endswith(".nic.in"):
-        return True
-    return False
-
+    d=domain(url)
+    return bool(d and not is_blocked(url) and (d in OFFICIAL_DOMAINS or d.endswith(".gov.in") or d.endswith(".nic.in")))
 
 def slugify(title):
-    title = title.lower()
-    title = re.sub(r"[^a-z0-9]+", "-", title)
-    title = title.strip("-")[:80]
-    if not title:
-        title = hashlib.md5(str(time.time()).encode()).hexdigest()[:12]
-    return title
+    slug=re.sub(r"[^a-z0-9]+","-",str(title).lower()).strip("-")[:85]
+    return slug or hashlib.md5(str(time.time()).encode()).hexdigest()[:12]
 
+def stable_id(title, url=""):
+    key=clean_text(title).lower()+"|"+str(url).strip().lower()
+    return hashlib.sha256(key.encode()).hexdigest()[:20]
 
 def fetch(url, timeout=20):
     try:
-        r = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
-        r.raise_for_status()
-        return r.text
+        r=requests.get(url,headers=HEADERS,timeout=timeout); r.raise_for_status(); return r.text
     except Exception as e:
-        print("Fetch error:", url, e)
-        return ""
+        print("Fetch error:",url,e); return ""
 
+def normalize_header(value): return re.sub(r"[^a-z0-9]", "", clean_text(value).lower())
+def find_col(headers, candidates):
+    for candidate in candidates:
+        target=normalize_header(candidate)
+        for original, normalized in headers.items():
+            if normalized == target: return original
+    for candidate in candidates:
+        target=normalize_header(candidate)
+        for original, normalized in headers.items():
+            if target and target in normalized: return original
+    return None
 
-def sanitize_html_content(raw_html):
-    if not raw_html:
-        return "", [], ""
+def import_google_sheet():
+    print("Reading Google Sheets...")
+    response=requests.get(SHEET_CSV_URL,headers=HEADERS,timeout=30); response.raise_for_status()
+    if "text/html" in response.headers.get("Content-Type", "").lower() and "<html" in response.text[:500].lower():
+        raise RuntimeError("Google Sheet CSV not public. Set sharing to Anyone with link - Viewer.")
+    reader=csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+    if not reader.fieldnames: raise RuntimeError("Sheet header row missing")
+    headers={h:normalize_header(h) for h in reader.fieldnames if h}
+    cols={
+      "title":find_col(headers,["job title","title","vacancy title","post name","job name","recruitment","post"]),
+      "apply":find_col(headers,["apply link","official link","apply url","application link","notification link","website","url","link"]),
+      "source":find_col(headers,["source","department","organization"]),
+      "last_date":find_col(headers,["last date","application last date","closing date","deadline"]),
+      "pdf":find_col(headers,["pdf link","notification pdf","official pdf","pdf url"]),
+      "description":find_col(headers,["description","details","job details","content","information","notification details"]),
+      "category":find_col(headers,["category","type","section"]),
+      "date":find_col(headers,["publish date","date","updated","start date"]),
+      "col1":find_col(headers,["column 1"]), "col2":find_col(headers,["column 2"]),
+      "start_date":find_col(headers,["start date","application start date"]),
+      "total_posts":find_col(headers,["total posts","total vacancies","vacancies"]),
+      "qualification":find_col(headers,["qualification","eligibility","educational qualification"]),
+      "age_limit":find_col(headers,["age limit","age"]),
+      "application_fee":find_col(headers,["application fee","fee"]),
+      "selection_process":find_col(headers,["selection process","selection procedure"]),
+      "salary":find_col(headers,["salary","pay scale"]),
+      "exam_date":find_col(headers,["exam date","examination date"]),
+      "official_website":find_col(headers,["official website","department website"])
+    }
+    if not cols["title"]: raise RuntimeError("Job Title column not found")
+    imported=[]
+    for row in reader:
+        get=lambda key: clean_text(row.get(cols[key])) if cols[key] else ""
+        title=get("title")
+        if not title: continue
+        apply_url=get("apply"); pdf_url=get("pdf")
+        if apply_url and not apply_url.startswith(("https://","http://")): apply_url=""
+        if pdf_url and not pdf_url.startswith(("https://","http://")): pdf_url=""
+        date_value=get("date")
+        job={"id":stable_id(title,apply_url),"slug":slugify(title)+"-"+stable_id(title,apply_url)[:6],"title":title,
+             "description":get("description"),"details":[get("description")] if get("description") else [],"content":"",
+             "official_apply":apply_url,"pdf_link":pdf_url,"last_date":get("last_date"),"source":get("source") or "Google Sheets",
+             "category":get("category") or "Latest Jobs","sheet_column_1":get("col1"),"sheet_column_2":get("col2"),
+             "start_date":get("start_date"),"total_posts":get("total_posts"),"qualification":get("qualification"),
+             "age_limit":get("age_limit"),"application_fee":get("application_fee"),"selection_process":get("selection_process"),
+             "salary":get("salary"),"exam_date":get("exam_date"),"official_website":get("official_website"),
+             "pubDate":date_value or datetime.now(timezone.utc).isoformat(),"updated":datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+             "verification_status":"sheet_source_pending_official_check"}
+        imported.append(job)
+    print("Google Sheets rows:",len(imported)); return imported
 
-    soup = BeautifulSoup(raw_html, "html.parser")
-    for tag in soup(["script", "style", "noscript", "iframe", "nav", "footer", "header", "img"]):
-        tag.decompose()
+def google_news_rss(query):
+    url="https://news.google.com/rss/search?q="+quote(query)+"&hl=en-IN&gl=IN&ceid=IN:en"
+    feed=feedparser.parse(url)
+    return [{"title":clean_text(e.get("title")),"url":e.get("link",""),"date":e.get("published","")} for e in feed.entries[:15]]
 
-    official_links = []
-    for a in soup.find_all("a", href=True):
-        href = a["href"].strip()
-        text = clean_text(a.get_text(" ", strip=True))
-        if href.startswith("http") and is_official(href):
-            official_links.append({"text": text, "url": href})
-            a["target"] = "_blank"
-            a["rel"] = "noopener noreferrer"
-        else:
-            a.replace_with(text)
+def resolve_google_url(url):
+    try:
+        r=requests.get(url,headers=HEADERS,timeout=15,allow_redirects=True); return r.url
+    except Exception: return url
 
-    paragraphs = []
-    for el in soup.find_all(["p", "li", "tr"]):
-        txt = clean_text(el.get_text(" ", strip=True))
-        if len(txt) > 25:
-            paragraphs.append(txt)
-    paragraphs = list(dict.fromkeys(paragraphs))
+def extract_article(url):
+    page=fetch(url)
+    if not page: return "",[],[]
+    soup=BeautifulSoup(page,"html.parser")
+    for tag in soup(["script","style","noscript","iframe","nav","footer","header"]): tag.decompose()
+    title=clean_text(soup.title.get_text()) if soup.title else ""
+    paragraphs=[]
+    for p in soup.find_all(["p","li"]):
+        value=clean_text(p.get_text(" ",strip=True))
+        if len(value)>35: paragraphs.append(value)
+    paragraphs=list(dict.fromkeys(paragraphs)); links=[]
+    for a in soup.find_all("a",href=True):
+        link=urljoin(url,a["href"]); label=clean_text(a.get_text(" ",strip=True))
+        if link.startswith("http") and is_official(link): links.append({"text":label,"url":link})
+    return title,paragraphs[:80],links
 
-    cleaned_html = str(soup)
-    cleaned_html = re.sub(
-        r"FreeJobAlert\.com|FreeJobAlert|SarkariResult\.com\.cm|Sarkari\s*Result",
-        "FAB5HOST",
-        cleaned_html,
-        flags=re.IGNORECASE,
-    )
-    return cleaned_html, paragraphs[:60], official_links
-
-
-def extract_from_entry(entry):
-    title = clean_text(entry.get("title", ""))
-    title = re.sub(r"\s*-\s*(FreeJobAlert|Sarkari\s*Result).*$", "", title, flags=re.IGNORECASE).strip()
-
-    pub_date = entry.get("published") or entry.get("updated") or datetime.now(timezone.utc).isoformat()
-    link = entry.get("link", "")
-
-    # 1. Check RSS content/summary first (works reliably without JS redirects)
-    rss_html = ""
-    if entry.get("content"):
-        rss_html = entry["content"][0].get("value", "")
-    elif entry.get("summary"):
-        rss_html = entry.get("summary", "")
-
-    cleaned_html, paragraphs, official_links = sanitize_html_content(rss_html)
-
-    # 2. If RSS summary is short and URL is directly fetchable (not Google News JS wrapper), fetch full page
-    if len(" ".join(paragraphs)) < 150 and link and "news.google.com" not in link:
-        page_html = fetch(link)
-        if page_html:
-            page_clean, page_paras, page_links = sanitize_html_content(page_html)
-            if len(" ".join(page_paras)) > len(" ".join(paragraphs)):
-                cleaned_html = page_clean
-                paragraphs = page_paras
-                official_links = page_links
-
-    return title, pub_date, cleaned_html, paragraphs, official_links
-
-
-def vacancy_like(title, text):
-    content = (title + " " + text).lower()
-    keywords = [
-        "recruitment", "vacancy", "jobs", "job",
-        "apply online", "notification", "admit card",
-        "hall ticket", "result", "merit list", "answer key",
-        "government", "bharti", "भर्ती", "rojgar",
-        "application form", "exam", "cutoff", "syllabus"
-    ]
-    return any(k in content for k in keywords)
-
+def vacancy_like(title,text):
+    content=(title+" "+text).lower()
+    return any(k in content for k in ["recruitment","vacancy","jobs","job","apply online","notification","admit card","result","bharti"," à¤­à¤°à¥à¤¤à¥€","rojgar","application form","answer key"])
 
 def find_official_apply(links):
     for item in links:
-        if is_official(item["url"]):
-            text = item["text"].lower()
-            if any(k in text for k in ["apply", "online", "registration", "application", "official", "download", "result", "admit"]):
-                return item["url"]
-    return links[0]["url"] if links else ""
+        if is_official(item["url"]) and any(k in item["text"].lower() for k in ["apply", "online", "registration", "application", "official website", "notification"]):
+            return item["url"]
+    return ""
 
+def merge_job(old,new):
+    """Refresh non-empty sheet values without erasing historical fields/data."""
+    merged=dict(old)
+    for key,value in new.items():
+        if key in ("id","slug"): continue
+        if value not in (None,"",[]): merged[key]=value
+    # Keep stable existing slug so previously shared URLs never break.
+    merged.setdefault("slug",new.get("slug"))
+    return merged
+
+def e(value): return html.escape(str(value or ""),quote=True)
+def detail_page(job):
+    title=e(job.get("title")); category=e(job.get("category") or "Government Update")
+    desc=clean_text(job.get("description")); details=job.get("details") if isinstance(job.get("details"),list) else []
+    paragraphs=[]
+    if desc: paragraphs.append("<p>"+e(desc)+"</p>")
+    for line in details:
+        if clean_text(line) and clean_text(line)!=desc: paragraphs.append("<p>"+e(line)+"</p>")
+    if not paragraphs: paragraphs.append("<p>à¤‡à¤¸ à¤­à¤°à¥à¤¤à¥€ à¤•à¥€ à¤µà¤¿à¤¸à¥à¤¤à¥ƒà¤¤ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨ à¤®à¥‡à¤‚ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¹à¥‹à¤¨à¥‡ à¤ªà¤° à¤¯à¤¹à¤¾à¤‚ à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤•à¥€ à¤œà¤¾à¤à¤—à¥€à¥¤ à¤†à¤µà¥‡à¤¦à¤¨ à¤¸à¥‡ à¤ªà¤¹à¤²à¥‡ à¤µà¤¿à¤­à¤¾à¤— à¤•à¥€ à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤µà¥‡à¤¬à¤¸à¤¾à¤‡à¤Ÿ à¤ªà¤° à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤œà¤°à¥‚à¤° à¤œà¤¾à¤‚à¤šà¥‡à¤‚à¥¤</p>")
+    apply_url=job.get("official_apply") or job.get("apply_link") or job.get("official_website") or ""
+    pdf_url=job.get("pdf_link") or job.get("pdf") or ""
+    links=[]
+    if apply_url: links.append(f'<a class="action primary" href="{e(apply_url)}" target="_blank" rel="noopener noreferrer">Apply Online / Official Website</a>')
+    if job.get("official_website") and job.get("official_website") != apply_url: links.append(f'<a class="action secondary" href="{e(job.get("official_website"))}" target="_blank" rel="noopener noreferrer">Official Website</a>')
+    if pdf_url: links.append(f'<a class="action secondary" href="{e(pdf_url)}" target="_blank" rel="noopener noreferrer">Download Official Notification PDF</a>')
+    if not links: links.append('<span class="pending">Official apply/PDF link à¤…à¤­à¥€ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤</span>')
+    fields=[("Department / Source",job.get("source")),("Category",job.get("category")),("Application Start Date",job.get("start_date")),("Last Date to Apply",job.get("last_date")),("Total Vacancies",job.get("total_posts") or job.get("vacancies")),("Qualification",job.get("qualification") or job.get("eligibility")),("Age Limit",job.get("age_limit")),("Application Fee",job.get("application_fee") or job.get("fee")),("Selection Process",job.get("selection_process")),("Salary",job.get("salary")),("Exam Date",job.get("exam_date")),("Updated",job.get("updated"))]
+    rows="".join(f'<tr><th>{e(k)}</th><td>{e(v) if v else "à¤…à¤­à¥€ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¨à¤¹à¥€à¤‚"}</td></tr>' for k,v in fields)
+    status=job.get("verification_status","")
+    warning="<div class=\"notice\"><b>à¤®à¤¹à¤¤à¥à¤µà¤ªà¥‚à¤°à¥à¤£:</b> à¤†à¤µà¥‡à¤¦à¤¨ à¤•à¤°à¤¨à¥‡ à¤¸à¥‡ à¤ªà¤¹à¤²à¥‡ à¤…à¤‚à¤¤à¤¿à¤® à¤¤à¤¾à¤°à¥€à¤–, à¤¯à¥‹à¤—à¥à¤¯à¤¤à¤¾, à¤«à¥€à¤¸ à¤”à¤° à¤¨à¤¿à¤¯à¤® à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨ à¤¸à¥‡ à¤œà¤°à¥‚à¤° à¤®à¤¿à¤²à¤¾à¤à¤‚à¥¤ à¤œà¥‹ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆ, à¤‰à¤¸à¥‡ à¤…à¤¨à¥à¤®à¤¾à¤¨ à¤¸à¥‡ à¤¨à¤¹à¥€à¤‚ à¤­à¤°à¤¾ à¤—à¤¯à¤¾ à¤¹à¥ˆà¥¤</div>"
+    if "unverified" in str(status).lower(): warning='<div class="notice warn"><b>à¤œà¤¾à¤‚à¤š à¤œà¤°à¥‚à¤°à¥€:</b> à¤¯à¤¹ à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤…à¤­à¥€ à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤°à¥‚à¤ª à¤¸à¥‡ à¤¸à¤¤à¥à¤¯à¤¾à¤ªà¤¿à¤¤ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤ à¤‡à¤¸à¥‡ à¤…à¤‚à¤¤à¤¿à¤® à¤­à¤°à¥à¤¤à¥€ à¤¸à¥‚à¤šà¤¨à¤¾ à¤¨ à¤®à¤¾à¤¨à¥‡à¤‚à¥¤</div>'
+    return f"""<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="{e(desc[:155] or job.get('title'))}"><meta name="robots" content="index,follow"><title>{title} | FAB5HOST</title><style>
+:root{{--navy:#0B1F3A;--teal:#0D6E6E;--saffron:#D96B27;--bg:#F1F5F9;--text:#0F172A;--muted:#475569;--border:#E2E8F0}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 Inter,Arial,sans-serif}}header{{background:var(--navy);border-bottom:4px solid var(--saffron);color:white;padding:15px max(18px,calc((100% - 1100px)/2));display:flex;justify-content:space-between;gap:12px;align-items:center}}header a{{color:#fff;text-decoration:none;font-weight:800;font-size:22px}}header span{{font-size:12px;color:#CBD5E1}}main{{max-width:1000px;margin:24px auto;padding:0 16px}}.crumb{{font-size:13px;margin-bottom:14px}}.crumb a{{color:var(--teal);text-decoration:none}}.panel{{background:#fff;border:1px solid var(--border);border-radius:12px;padding:clamp(16px,3vw,28px);box-shadow:0 3px 12px #0f172a0a}}.tag{{display:inline-block;background:#EFF6FF;color:#1E40AF;padding:4px 10px;border-radius:5px;font-weight:700;font-size:12px}}h1{{font-size:clamp(23px,4vw,32px);line-height:1.3;color:var(--navy);margin:12px 0}}h2{{background:var(--navy);color:#fff;font-size:18px;padding:9px 13px;border-radius:6px;margin:25px 0 12px}}.actions{{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}}.action{{display:inline-block;padding:10px 15px;border-radius:6px;text-decoration:none;font-weight:700;color:white}}.primary{{background:var(--teal)}}.secondary{{background:var(--saffron)}}.pending{{color:#92400E;background:#FEF3C7;padding:10px;border-radius:6px}}table{{width:100%;border-collapse:collapse}}th,td{{border:1px solid var(--border);padding:11px;text-align:left;vertical-align:top}}th{{width:34%;background:#F8FAFC}}.notice{{background:#F0FDF4;border:1px solid #BBF7D0;color:#14532D;padding:13px;border-radius:7px;margin:18px 0}}.notice.warn{{background:#FFF7ED;border-color:#FED7AA;color:#9A3412}}.content p{{margin:10px 0}}footer{{text-align:center;color:var(--muted);font-size:12px;padding:25px}}@media(max-width:600px){{th,td{{padding:8px;font-size:13px}}th{{width:40%}}}}</style></head><body><header><a href="../index.html">FAB5HOST</a><span>Your Future, Our Updates</span></header><main><div class="crumb"><a href="../index.html">Home</a> / {category} / Details</div><article class="panel"><span class="tag">{category}</span><h1>{title}</h1><p>FAB5HOST à¤ªà¤° à¤­à¤°à¥à¤¤à¥€ à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€</p><div class="actions">{"".join(links)}</div>{warning}<h2>à¤­à¤°à¥à¤¤à¥€ à¤•à¥€ à¤®à¤¹à¤¤à¥à¤µà¤ªà¥‚à¤°à¥à¤£ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€</h2><table>{rows}</table><h2>à¤µà¤¿à¤¸à¥à¤¤à¥ƒà¤¤ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ / Official Notice</h2><div class="content">{"".join(paragraphs)}</div><h2>à¤†à¤µà¥‡à¤¦à¤¨ à¤•à¤°à¤¨à¥‡ à¤¸à¥‡ à¤ªà¤¹à¤²à¥‡</h2><ul><li>à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨ à¤ªà¥‚à¤°à¤¾ à¤ªà¤¢à¤¼à¥‡à¤‚à¥¤</li><li>à¤…à¤ªà¤¨à¥€ à¤¯à¥‹à¤—à¥à¤¯à¤¤à¤¾ à¤”à¤° à¤†à¤¯à¥ à¤¸à¥€à¤®à¤¾ à¤œà¤¾à¤‚à¤šà¥‡à¤‚à¥¤</li><li>à¤†à¤µà¥‡à¤¦à¤¨ à¤•à¥€ à¤…à¤‚à¤¤à¤¿à¤® à¤¤à¤¾à¤°à¥€à¤– à¤”à¤° à¤«à¥€à¤¸ à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤µà¥‡à¤¬à¤¸à¤¾à¤‡à¤Ÿ à¤ªà¤° à¤œà¤¾à¤‚à¤šà¥‡à¤‚à¥¤</li><li>à¤†à¤µà¥‡à¤¦à¤¨ à¤”à¤° à¤­à¥à¤—à¤¤à¤¾à¤¨ à¤•à¥€ à¤°à¤¸à¥€à¤¦ à¤¸à¥à¤°à¤•à¥à¤·à¤¿à¤¤ à¤°à¤–à¥‡à¤‚à¥¤</li></ul><div class="actions">{"".join(links)}</div><p><a href="../index.html">â† FAB5HOST Homepage à¤ªà¤° à¤µà¤¾à¤ªà¤¸ à¤œà¤¾à¤à¤‚</a></p></article></main><footer>Â© FAB5HOST Â· Your Future, Our Updates Â· à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤¸à¥à¤°à¥‹à¤¤ à¤¸à¥‡ à¤œà¤¾à¤‚à¤šà¤•à¤° à¤¹à¥€ à¤†à¤µà¥‡à¤¦à¤¨ à¤•à¤°à¥‡à¤‚à¥¤</footer></body></html>"""
 
 def make_page(job):
-    title = html.escape(job["title"])
-    details = job.get("details", [])
-    paragraphs = "".join("<p>" + html.escape(p) + "</p>" for p in details[:45])
-
-    apply_button = ""
-    if job.get("official_apply"):
-        apply_button = f"""
-        <a class="apply"
-           href="{html.escape(job['official_apply'], quote=True)}"
-           target="_blank"
-           rel="noopener noreferrer">
-           Official Website / Link
-        </a>
-        """
-
-    page = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} | FAB5HOST</title>
-<meta name="description" content="{html.escape(title)} government vacancy information and notification details.">
-<style>
-body{{font-family:Arial,sans-serif;background:#f4f7fb;margin:0;color:#182238}}
-header{{background:#101c3b;color:white;padding:22px}}
-main{{max-width:900px;margin:20px auto;padding:20px;background:white;border-radius:12px}}
-h1{{line-height:1.4}}
-p{{line-height:1.8}}
-.apply{{display:inline-block;background:#087b42;color:white;padding:14px 20px;border-radius:8px;text-decoration:none;font-weight:bold;margin:15px 0}}
-.notice{{padding:12px;background:#fff3cd;border-radius:8px}}
-footer{{padding:20px;text-align:center}}
-</style>
-</head>
-<body>
-<header>
-<a href="../../index.html" style="color:white;text-decoration:none;font-weight:bold;">FAB5HOST</a>
-</header>
-<main>
-<h1>{title}</h1>
-<p>Information updated: {html.escape(job["updated"])}</p>
-<div class="notice">
-Please verify dates, eligibility and documents from the official notification before applying.
-</div>
-{apply_button}
-<h2>Recruitment Details</h2>
-{paragraphs}
-{apply_button}
-</main>
-<footer>FAB5HOST — Government Job Updates</footer>
-</body>
-</html>
-"""
-    (PAGES / f"{job['slug']}.html").write_text(page, encoding="utf-8")
-
+    slug=job.get("slug") or slugify(job.get("title"))+"-"+stable_id(job.get("title"),job.get("official_apply"))[:6]
+    job["slug"]=slug
+    (PAGES/(slug+".html")).write_text(detail_page(job),encoding="utf-8")
 
 def create_index(jobs):
-    cards = []
-    for job in jobs[:100]:
-        cards.append(f"""
-        <article>
-        <h3>
-        <a href="pages/{html.escape(job['slug'])}.html">
-        {html.escape(job['title'])}
-        </a>
-        </h3>
-        <p>{html.escape(job.get('updated', ''))}</p>
-        </article>
-        """)
-
-    page = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Latest Government Jobs | FAB5HOST</title>
-<style>
-body{{font-family:Arial;background:#f3f6fb;padding:15px}}
-article{{background:white;padding:16px;margin:12px 0;border-radius:10px}}
-a{{color:#075bb5;text-decoration:none}}
-</style>
-</head>
-<body>
-<h1>Latest Government Jobs</h1>
-{''.join(cards)}
-</body>
-</html>"""
-    INDEX_FILE.write_text(page, encoding="utf-8")
-
-
-def load_existing():
-    for path in (ROOT_JSON_FILE, OUT_JSON_FILE):
-        if path.exists():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, list) and data:
-                    return data
-            except Exception:
-                pass
-    return []
-
+    cards=[]
+    for job in jobs:
+        slug=e(job.get("slug")); title=e(job.get("title")); cards.append(f'<article><h3><a href="../pages/{slug}.html">{title}</a></h3><p>{e(job.get("updated"))}</p></article>')
+    (OUT/"index.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAB5HOST Updates</title><h1>FAB5HOST Updates</h1>'+''.join(cards)+'</html>',encoding="utf-8")
 
 def main():
-    existing = load_existing()
-    known_ids = {j.get("id") for j in existing if isinstance(j, dict) and j.get("id")}
-    known_titles = {j.get("title", "").lower().strip() for j in existing if isinstance(j, dict)}
-
-    added = 0
-    now_iso = datetime.now(timezone.utc).isoformat()
-    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-    for feed_url in DIRECT_FEEDS:
-        print("Fetching feed:", feed_url)
-        raw_xml = fetch(feed_url)
-        if not raw_xml:
-            continue
-
-        feed = feedparser.parse(raw_xml)
-        print(f"Found {len(feed.entries)} entries")
-
-        for entry in feed.entries[:25]:
-            title, pub_date, cleaned_html, paragraphs, links = extract_from_entry(entry)
-            if not title or len(title) < 10:
+    existing=[]
+    if JSON_FILE.exists():
+        try: existing=json.loads(JSON_FILE.read_text(encoding="utf-8"))
+        except Exception as exc: raise SystemExit(f"STOP: jobs.json unreadable; refusing to overwrite old records: {exc}")
+        if not isinstance(existing,list): raise SystemExit("STOP: jobs.json is not a list; refusing to overwrite existing data")
+    legacy=OUT/"jobs.json"
+    if not existing and legacy.exists():
+        try:
+            old=json.loads(legacy.read_text(encoding="utf-8"))
+            if isinstance(old,list): existing=old
+        except Exception as exc: print("Legacy data not imported:",exc)
+    # Build lookup by ID and title+link; do not remove old records.
+    by_id={j.get("id"):i for i,j in enumerate(existing) if isinstance(j,dict) and j.get("id")}
+    by_title_link={(clean_text(j.get("title")).lower(),clean_text(j.get("official_apply") or j.get("apply_link")).lower()):i for i,j in enumerate(existing) if isinstance(j,dict)}
+    added=updated=0
+    try: sheet_jobs=import_google_sheet()
+    except Exception as exc: print("Google Sheets import warning:",exc); sheet_jobs=[]
+    for job in sheet_jobs:
+        key=(job["title"].lower(),clean_text(job.get("official_apply")).lower())
+        idx=by_id.get(job["id"],by_title_link.get(key))
+        if idx is not None:
+            existing[idx]=merge_job(existing[idx],job); updated+=1
+        else:
+            existing.insert(0,job); added+=1
+            # Rebuild maps after insertion to keep indexes correct.
+            by_id={j.get("id"):i for i,j in enumerate(existing) if isinstance(j,dict) and j.get("id")}
+            by_title_link={(clean_text(j.get("title")).lower(),clean_text(j.get("official_apply") or j.get("apply_link")).lower()):i for i,j in enumerate(existing) if isinstance(j,dict)}
+    # RSS items are leads only. Never publish them as confirmed jobs without a direct official destination.
+    leads=[]
+    for query in SEARCHES:
+        print("Searching RSS:",query)
+        for item in google_news_rss(query):
+            url=resolve_google_url(item["url"])
+            if not url or is_blocked(url): continue
+            article_title,paragraphs,links=extract_article(url)
+            title=item["title"] or article_title
+            if not vacancy_like(title," ".join(paragraphs)): continue
+            official=find_official_apply(links)
+            if not official:
+                leads.append({"title":title,"source_url":url,"source":"News RSS - unverified","verification_status":"unverified"})
                 continue
-
-            combined = " ".join(paragraphs)
-            if not vacancy_like(title, combined):
-                continue
-
-            job_id = hashlib.sha256(title.lower().encode()).hexdigest()[:16]
-            if job_id in known_ids or title.lower().strip() in known_titles:
-                continue
-
-            official = find_official_apply(links)
-            slug = slugify(title)
-
-            if not cleaned_html or len(cleaned_html.strip()) < 40:
-                cleaned_html = f"<p><strong>{html.escape(title)}</strong></p>" + "".join(
-                    f"<p>{html.escape(p)}</p>" for p in paragraphs
-                )
-
-            if official and official not in cleaned_html:
-                cleaned_html += (
-                    f'<p style="margin-top:15px;">'
-                    f'<a href="{html.escape(official)}" target="_blank" rel="noopener noreferrer">'
-                    f'Official Website / Notification Link</a></p>'
-                )
-
-            job = {
-                "id": job_id,
-                "slug": slug,
-                "title": title,
-                "pubDate": pub_date or now_iso,
-                "updated": now_str,
-                "description": paragraphs[0] if paragraphs else title,
-                "content": cleaned_html,
-                "details": paragraphs,
-                "official_apply": official,
-            }
-
-            existing.insert(0, job)
-            known_ids.add(job_id)
-            known_titles.add(title.lower().strip())
-
-            make_page(job)
-            added += 1
-            print("Added:", title)
-            time.sleep(0.5)
-
-    # Keep latest 250 posts so JSON stays fast
-    existing = existing[:250]
-
-    json_payload = json.dumps(existing, ensure_ascii=False, indent=2)
-    ROOT_JSON_FILE.write_text(json_payload, encoding="utf-8")
-    OUT_JSON_FILE.write_text(json_payload, encoding="utf-8")
-
+            jid=stable_id(title,official)
+            if jid in by_id: continue
+            job={"id":jid,"slug":slugify(title)+"-"+jid[:6],"title":title,"details":paragraphs,"description":" ".join(paragraphs[:5]),"official_apply":official,"source":"Official source discovered via RSS","category":"Latest Jobs","verification_status":"official_domain_link_found","pubDate":item.get("date") or datetime.now(timezone.utc).isoformat(),"updated":datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
+            existing.insert(0,job); added+=1; by_id[jid]=0
+            time.sleep(.4)
+    # Keep all records, create a styled individual HTML page for every record.
+    for job in existing:
+        if isinstance(job,dict) and job.get("title"): make_page(job)
+    JSON_FILE.write_text(json.dumps(existing,ensure_ascii=False,indent=2),encoding="utf-8")
+    legacy.write_text(json.dumps(existing,ensure_ascii=False,indent=2),encoding="utf-8")
+    (OUT/"unverified_leads.json").write_text(json.dumps(leads,ensure_ascii=False,indent=2),encoding="utf-8")
     create_index(existing)
+    print("Google Sheet new:",added,"| refreshed:",updated,"| unverified RSS leads:",len(leads),"| total retained:",len(existing))
 
-    print("New jobs added:", added)
-    print("Total saved jobs:", len(existing))
-
-
-if __name__ == "__main__":
-    main()
+if __name__=="__main__": main()
