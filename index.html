@@ -301,7 +301,9 @@
           <h2 class="section-title"><i class="fa-solid fa-grip"></i> Browse by Category</h2>
         </div>
         
-
+<a href="auto_jobs/index.html">
+    View All Latest Government Jobs
+</a>
 
         <div class="catgrid">
           <a class="catbox" href="#sec-latest-jobs" onclick="quickFilter('')">
@@ -475,12 +477,24 @@
       return temp.innerHTML.replace(/FreeJobAlert\.com|FreeJobAlert|SarkariResult\.com\.cm|Sarkari\s*Result/gi, "FAB5HOST");
     }
 
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[ch]));
+    }
+    function escapeAttr(value) { return escapeHtml(value); }
+
     function buildCardHtml(item, btnLabel) {
       const dept = detectDept(item.title);
       const qual = detectQual(item.title);
-      const dateStr = new Date(item.pubDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-      const safeTitle = item.title.replace(/'/g, "");
-      const postHref = `${baseSiteUrl}?post=${encodeURIComponent(item.slug)}`;
+      const rawDate = item.pubDate || item.updated || item.date || "";
+      const parsedDate = rawDate ? new Date(rawDate) : null;
+      const dateStr = item.last_date
+        ? `Last Date: ${escapeHtml(item.last_date)}`
+        : (parsedDate && !Number.isNaN(parsedDate.getTime())
+          ? parsedDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+          : "Latest Update");
+      const safeTitle = String(item.title || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+      const postHref = `pages/${encodeURIComponent(item.slug)}.html`;
+      const safeSlug = escapeAttr(item.slug);
       return `
         <article class="jobcard">
           <div>
@@ -489,19 +503,19 @@
               <span class="jobcard__qual">${qual}</span>
             </div>
             <h3 class="jobcard__title">
-              <a href="${postHref}" onclick="openPostPage(event, ${item.idx})">${item.title}</a>
+              <a href="${postHref}">${escapeHtml(item.title)}</a>
             </h3>
           </div>
           <div>
             <div class="jobcard__meta">
               <span><i class="fa-regular fa-calendar"></i> ${dateStr}</span>
-              <span><i class="fa-solid fa-circle-check" style="color:#16A34A;"></i> FAB5HOST Verified</span>
+              <span><i class="fa-solid fa-circle-check" style="color:#16A34A;"></i> ${escapeHtml(item.source || "FAB5HOST Update")}</span>
             </div>
             <div class="jobcard__actions">
-              <a class="btn-view" href="${postHref}" onclick="openPostPage(event, ${item.idx})">
+              <a class="btn-view" href="${postHref}">
                 ${btnLabel} <i class="fa-solid fa-arrow-right"></i>
               </a>
-              <button type="button" class="btn-wa-card" onclick="shareSpecificPost('${item.slug}', '${safeTitle}')" title="Share on WhatsApp">
+              <button type="button" class="btn-wa-card" onclick="shareSpecificPost('${safeSlug}', '${safeTitle}')" title="Share on WhatsApp">
                 <i class="fa-brands fa-whatsapp"></i>
               </button>
             </div>
@@ -513,10 +527,13 @@
     async function loadSiteData() {
       try {
         const res = await fetch("./jobs.json?v=" + Date.now());
+        if (!res.ok) throw new Error("jobs.json could not be loaded");
         const rawPosts = await res.json();
-        allPosts = rawPosts.map((p, idx) => ({
+        if (!Array.isArray(rawPosts)) throw new Error("jobs.json format is invalid");
+        allPosts = rawPosts.filter(p => p && p.title).map((p, idx) => ({
           ...p,
           idx,
+          pubDate: p.pubDate || p.updated || p.date || "",
           slug: p.slug || p.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 70) || String(idx)
         }));
         populateSections(allPosts);
@@ -529,7 +546,7 @@
         }
       } catch (err) {
         document.getElementById("latestJobsGrid").innerHTML =
-          "<p>Run the GitHub Actions workflow once to generate all recruitment pages.</p>";
+          "<p>Vacancy data abhi load nahi ho paaya. Kripya kuch der baad refresh karein.</p>";
       }
     }
 
@@ -550,7 +567,7 @@
       document.getElementById("cnt-keys").innerText = keys.length;
 
       const tickerHtml = posts.slice(0, 12).map(p =>
-        `<a href="${baseSiteUrl}?post=${encodeURIComponent(p.slug)}" onclick="openPostPage(event, ${p.idx})">• ${p.title}</a>`
+        `<a href="pages/${encodeURIComponent(p.slug)}.html">• ${escapeHtml(p.title)}</a>`
       ).join("");
       if (tickerHtml) document.getElementById("dynamicTicker").innerHTML = tickerHtml;
 
@@ -580,8 +597,23 @@
       document.getElementById("singlePostTitle").innerText = post.title;
       document.getElementById("singlePostUrl").innerText = `FAB5HOST Official Page URL: ${ourFullUrl}`;
 
-      const cleanBody = stripThirdPartyLinks(post.content || post.description || `<p>${post.title}</p>`);
-      document.getElementById("singlePostBody").innerHTML = cleanBody;
+      let bodyHtml = post.content || "";
+      if (!bodyHtml && post.description) bodyHtml = `<p>${escapeHtml(post.description)}</p>`;
+      if (!bodyHtml && Array.isArray(post.details)) {
+        bodyHtml = post.details.map(line => `<p>${escapeHtml(line)}</p>`).join("");
+      }
+      if (!bodyHtml) bodyHtml = `<p>${escapeHtml(post.title)}</p>`;
+      bodyHtml = stripThirdPartyLinks(bodyHtml);
+      if (post.official_apply) {
+        bodyHtml += `<p><a class="official-table-link" href="${escapeAttr(post.official_apply)}" target="_blank" rel="noopener noreferrer">Apply Online</a></p>`;
+      }
+      if (post.pdf_link) {
+        bodyHtml += `<p><a class="official-table-link" href="${escapeAttr(post.pdf_link)}" target="_blank" rel="noopener noreferrer">Download Official Notification PDF</a></p>`;
+      }
+      if (post.last_date) {
+        bodyHtml += `<p><strong>Last Date to Apply:</strong> ${escapeHtml(post.last_date)}</p>`;
+      }
+      document.getElementById("singlePostBody").innerHTML = bodyHtml;
 
       // Related posts from FAB5HOST
       const related = allPosts.filter(p => p.idx !== index).slice(0, 3);
@@ -625,7 +657,7 @@
     }
 
     function shareSpecificPost(slug, title) {
-      const url = encodeURIComponent(`${baseSiteUrl}?post=${encodeURIComponent(slug)}`);
+      const url = encodeURIComponent(`${window.location.origin}${window.location.pathname.replace(/\/$/, "")}/pages/${encodeURIComponent(slug)}.html`);
       const text = encodeURIComponent(`${title} – Check Details on FAB5HOST: `);
       window.open(`https://api.whatsapp.com/send?text=${text}${url}`, "_blank");
     }
