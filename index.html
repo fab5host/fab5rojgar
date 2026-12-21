@@ -161,7 +161,6 @@
     .btn-back { background: var(--navy); color: #fff; border: none; padding: 9px 15px; border-radius: 6px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
     .post-title { font-family: 'Poppins', sans-serif; font-size: clamp(1.25rem, 3vw, 1.75rem); font-weight: 700; color: var(--navy); margin-bottom: 12px; }
     .post-url-strip { background: #EFF6FF; border-left: 4px solid #2563EB; padding: 9px 12px; border-radius: 6px; font-size: 12.5px; color: #1E3A8A; font-weight: 600; word-break: break-all; margin-bottom: 18px; }
-    .fab-summary-box { background: #F0FDF4; border: 1px solid #BBF7D0; color: #14532D; padding: 14px; border-radius: 8px; margin-bottom: 18px; font-size: 14px; }
     .post-body { font-size: 14.5px; line-height: 1.7; overflow-x: auto; }
     .post-body h1, .post-body h2, .post-body h3, .post-body h4 { background: var(--navy); color: #fff; padding: 10px 14px; border-radius: 6px; font-size: 15.5px; margin: 20px 0 10px 0; text-align: center; }
     .post-body table { width: 100%; border-collapse: collapse; margin: 14px 0; background: #fff; }
@@ -246,7 +245,7 @@
     </div>
   </div>
 
-  <!-- ON-SITE FULL POST PAGE (100% FAB5HOST URL & Content) -->
+  <!-- ON-SITE FULL POST PAGE -->
   <section id="singlePostSection">
     <div class="container">
       <div class="post-shell">
@@ -300,10 +299,6 @@
         <div class="section-head">
           <h2 class="section-title"><i class="fa-solid fa-grip"></i> Browse by Category</h2>
         </div>
-        
-<a href="auto_jobs/index.html">
-    View All Latest Government Jobs
-</a>
 
         <div class="catgrid">
           <a class="catbox" href="#sec-latest-jobs" onclick="quickFilter('')">
@@ -459,13 +454,20 @@
       return "Graduate / Any";
     }
 
+    function isBlockedExternal(url) {
+      const u = String(url || "").toLowerCase();
+      return u.includes("sarkariresult") || u.includes("freejobalert");
+    }
+
     function stripThirdPartyLinks(rawHtml) {
       const temp = document.createElement("div");
       temp.innerHTML = rawHtml || "";
       temp.querySelectorAll("a").forEach(a => {
         const href = (a.getAttribute("href") || "").toLowerCase();
-        const isOfficial = href.includes(".gov.in") || href.includes(".nic.in") || href.endsWith(".pdf") ||
-                           href.includes("ibps.in") || href.includes("sbi.co.in") || href.includes("ssc.gov.in") || href.includes("nta.ac.in");
+        const isOfficial = !isBlockedExternal(href) && (
+          href.includes(".gov.in") || href.includes(".nic.in") || href.endsWith(".pdf") ||
+          href.includes("ibps.in") || href.includes("sbi.co.in") || href.includes("ssc.gov.in") || href.includes("nta.ac.in")
+        );
         if (!isOfficial) {
           a.replaceWith(document.createTextNode(a.innerText));
         } else {
@@ -493,7 +495,7 @@
           ? parsedDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
           : "Latest Update");
       const safeTitle = String(item.title || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
-      const postHref = `pages/${encodeURIComponent(item.slug)}.html`;
+      const postHref = item.page_url || `pages/${encodeURIComponent(item.slug)}.html`;
       const safeSlug = escapeAttr(item.slug);
       return `
         <article class="jobcard">
@@ -503,7 +505,7 @@
               <span class="jobcard__qual">${qual}</span>
             </div>
             <h3 class="jobcard__title">
-              <a href="${postHref}">${escapeHtml(item.title)}</a>
+              <a href="${postHref}" onclick="openPostPage(event, ${item.idx})">${escapeHtml(item.title)}</a>
             </h3>
           </div>
           <div>
@@ -512,7 +514,7 @@
               <span><i class="fa-solid fa-circle-check" style="color:#16A34A;"></i> ${escapeHtml(item.source || "FAB5HOST Update")}</span>
             </div>
             <div class="jobcard__actions">
-              <a class="btn-view" href="${postHref}">
+              <a class="btn-view" href="${postHref}" onclick="openPostPage(event, ${item.idx})">
                 ${btnLabel} <i class="fa-solid fa-arrow-right"></i>
               </a>
               <button type="button" class="btn-wa-card" onclick="shareSpecificPost('${safeSlug}', '${safeTitle}')" title="Share on WhatsApp">
@@ -567,7 +569,7 @@
       document.getElementById("cnt-keys").innerText = keys.length;
 
       const tickerHtml = posts.slice(0, 12).map(p =>
-        `<a href="pages/${encodeURIComponent(p.slug)}.html">• ${escapeHtml(p.title)}</a>`
+        `<a href="${p.page_url || 'pages/' + encodeURIComponent(p.slug) + '.html'}" onclick="openPostPage(event, ${p.idx})">• ${escapeHtml(p.title)}</a>`
       ).join("");
       if (tickerHtml) document.getElementById("dynamicTicker").innerHTML = tickerHtml;
 
@@ -604,10 +606,11 @@
       }
       if (!bodyHtml) bodyHtml = `<p>${escapeHtml(post.title)}</p>`;
       bodyHtml = stripThirdPartyLinks(bodyHtml);
-      if (post.official_apply) {
+
+      if (post.official_apply && !isBlockedExternal(post.official_apply)) {
         bodyHtml += `<p><a class="official-table-link" href="${escapeAttr(post.official_apply)}" target="_blank" rel="noopener noreferrer">Apply Online</a></p>`;
       }
-      if (post.pdf_link) {
+      if (post.pdf_link && !isBlockedExternal(post.pdf_link)) {
         bodyHtml += `<p><a class="official-table-link" href="${escapeAttr(post.pdf_link)}" target="_blank" rel="noopener noreferrer">Download Official Notification PDF</a></p>`;
       }
       if (post.last_date) {
@@ -615,7 +618,6 @@
       }
       document.getElementById("singlePostBody").innerHTML = bodyHtml;
 
-      // Related posts from FAB5HOST
       const related = allPosts.filter(p => p.idx !== index).slice(0, 3);
       document.getElementById("relatedPostsGrid").innerHTML = related.map(r => buildCardHtml(r, "Read Update")).join("");
 
