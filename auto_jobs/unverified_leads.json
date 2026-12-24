@@ -48,20 +48,8 @@
     "verification_status": "unverified"
   },
   {
-    "title": "Online Recruitment - Bengaluru Rural District Court",
-    "source_url": "https://news.google.com/rss/articles/CBMiaEFVX3lxTFBQeFlVN2s4Ukx5VXZZeGRuTDd3N2J6NXhYMVpVaENOVU9ZNS1tS29PbmxuTEo2UmR1bTZZdWdvSXlwdEE2ZXFoRWxmakxsYVdnckY0aGQwaFNHUzFqMUt2a2pTMkp6VFE0?oc=5&hl=en-US&gl=US&ceid=US:en",
-    "source": "News RSS - unverified",
-    "verification_status": "unverified"
-  },
-  {
     "title": "All Notifications - UPPSC",
-    "source_url": "https://news.google.com/rss/articles/CBMiaEFVX3lxTE53M1RHTU5BZlVCMzZJRnBJTEtXZHBzczZGMW1NNW53S0tBZXp4LU1aZFNPTTQwalQwazZPaFJxU2dVdkN2ampvWmlOQlFXcjZyLWNmOHJjQW5STEp6b0FmWWVhSlF0MHZq?oc=5",
-    "source": "News RSS - unverified",
-    "verification_status": "unverified"
-  },
-  {
-    "title": "Recruitment - Jashpur",
-    "source_url": "https://news.google.com/rss/articles/CBMiZEFVX3lxTE5RbTFHTTBtM1BHQ2g2Ul9rZlFMYWhaSXJaWkhITTZQeFYzV2pRVGExR191QkVua0dKVkpOUDBMeVlFWTRSYWNIbWlYZjQwR2JKZUFnWlVnaFRRU2s3X1R5VXVaOGg?oc=5&hl=en-US&gl=US&ceid=US:en",
+    "source_url": "https://news.google.com/rss/articles/CBMiaEFVX3lxTE53M1RHTU5BZlVCMzZJRnBJTEtXZHBzczZGMW1NNW53S0tBZXp4LU1aZFNPTTQwalQwazZPaFJxU2dVdkN2ampvWmlOQlFXcjZyLWNmOHJjQW5STEp6b0FmWWVhSlF0MHZq?oc=5&hl=en-US&gl=US&ceid=US:en",
     "source": "News RSS - unverified",
     "verification_status": "unverified"
   },
@@ -72,14 +60,26 @@
     "verification_status": "unverified"
   },
   {
-    "title": "Recruitment - Bhagalpur",
-    "source_url": "https://news.google.com/rss/articles/CBMiY0FVX3lxTFBrU3lvcHdNa1ZyazZ4cjdoY3J3WHlHQW1HOXZPYzZzb3J0UTFZdlJ5Vm1rYXJLTWp0bnZ5Tk9wdHZqTkM0R2wxMFhGa3FHLXFHWEdNbGNOZGNreFJ0aUtWcnIyRQ?oc=5&hl=en-US&gl=US&ceid=US:en",
+    "title": "Job Openings - Delhi High Court",
+    "source_url": "https://news.google.com/rss/articles/CBMiWEFVX3lxTE9ZdGVqRVhPNU5IdjRhTW12Qy1OR09SUDlVOXZWUEplSG9yWDRNbE1EY0tJRTFtR2NzdlRoaHN6NGVkWDItRjU3cy1zR0RHN2ktcGtSVzIwWUs?oc=5&hl=en-US&gl=US&ceid=US:en",
+    "source": "News RSS - unverified",
+    "verification_status": "unverified"
+  },
+  {
+    "title": "Recruitment - Jashpur",
+    "source_url": "https://news.google.com/rss/articles/CBMiZEFVX3lxTE5RbTFHTTBtM1BHQ2g2Ul9rZlFMYWhaSXJaWkhITTZQeFYzV2pRVGExR191QkVua0dKVkpOUDBMeVlFWTRSYWNIbWlYZjQwR2JKZUFnWlVnaFRRU2s3X1R5VXVaOGg?oc=5&hl=en-US&gl=US&ceid=US:en",
     "source": "News RSS - unverified",
     "verification_status": "unverified"
   },
   {
     "title": "Application Form and online payment of - Delhi High Court",
     "source_url": "https://news.google.com/rss/articles/CBMihwFBVV95cUxORXJRVWxVZkRCWWJETFQ5eUNRRnU2dkxGbVNNZ1dxaXphYlNVZ3BxU2E0eDQ1bHp3WlJzZDRZTmtiMmsyWGhJNUZlYUlUa1VIekRzOThKUHhfVEU0dHdFTXZfelg3TGZjcENpVVV0eHdxWGUwQjNPYkJBR0d1RUtIdTdLeHUtUGc?oc=5&hl=en-US&gl=US&ceid=US:en",
+    "source": "News RSS - unverified",
+    "verification_status": "unverified"
+  },
+  {
+    "title": "Recruitment - Bhagalpur",
+    "source_url": "https://news.google.com/rss/articles/CBMiY0FVX3lxTFBrU3lvcHdNa1ZyazZ4cjdoY3J3WHlHQW1HOXZPYzZzb3J0UTFZdlJ5Vm1rYXJLTWp0bnZ5Tk9wdHZqTkM0R2wxMFhGa3FHLXFHWEdNbGNOZGNreFJ0aUtWcnIyRQ?oc=5&hl=en-US&gl=US&ceid=US:en",
     "source": "News RSS - unverified",
     "verification_status": "unverified"
   },
@@ -92,6 +92,12 @@
   {
     "title": "Recruitments - Supreme Court of India",
     "source_url": "https://news.google.com/rss/articles/CBMiTEFVX3lxTE5ncG5iLTQzRXJQMGRwMWQ2al9JMjdyTG9uc2dRZHBxTTRKeTJjaDBueng1UGl3dXRUVWx2WnlDcVViMDEzYmNUTEpJX3I?oc=5&hl=en-US&gl=US&ceid=US:en",
+    "source": "News RSS - unverified",
+    "verification_status": "unverified"
+  },
+  {
+    "title": "CISF | Central Industrial Security Force - CISF Recruitment",
+    "source_url": "https://news.google.com/rss/articles/CBMiREFVX3lxTFBHNXlsSUJScm02cktZMDRYazY5Sk9NYktHRFdjVlpUVlI1ZVVNUkpKQWxuS3FUaWQ4TW53cnBLWTFaZ2dP?oc=5&hl=en-US&gl=US&ceid=US:en",
     "source": "News RSS - unverified",
     "verification_status": "unverified"
   },
