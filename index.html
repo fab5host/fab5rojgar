@@ -615,7 +615,45 @@
       }
       if (post.last_date) {
         bodyHtml += `<p><strong>Last Date to Apply:</strong> ${escapeHtml(post.last_date)}</p>`;
-      }
+      } const formatBoxText = (txt) => {
+  if (!txt) return "Check Official Notification";
+  return escapeHtml(String(txt)).replace(/\n/g, "<br>");
+};
+
+const impDates = post.importantDates || post.important_dates || (post.last_date ? "Last Date: " + post.last_date : "");
+const appFee = post.applicationFee || post.application_fee || "";
+const ageLim = post.ageLimit || post.age_limit || "";
+const elig = post.eligibility || "";
+const applyUrl = post.applyLink || post.apply_link || post.link || "";
+const pdfUrl = post.pdfLink || post.pdf_link || "";
+
+bodyHtml += `
+  <div style="margin-top: 15px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; font-family: sans-serif;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); border-bottom: 1px solid #cbd5e1;">
+      <div style="padding: 12px; border-right: 1px solid #cbd5e1;">
+        <h3 style="margin: 0 0 8px 0; color: #15803d; font-size: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">Important Dates</h3>
+        <div style="font-size: 14px; line-height: 1.6; color: #1e293b;">${formatBoxText(impDates)}</div>
+      </div>
+      <div style="padding: 12px;">
+        <h3 style="margin: 0 0 8px 0; color: #15803d; font-size: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">Application Fee</h3>
+        <div style="font-size: 14px; line-height: 1.6; color: #1e293b;">${formatBoxText(appFee)}</div>
+      </div>
+    </div>
+    <div style="padding: 12px; border-bottom: 1px solid #cbd5e1;">
+      <h3 style="margin: 0 0 8px 0; color: #15803d; font-size: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">Age Limit</h3>
+      <div style="font-size: 14px; line-height: 1.6; color: #1e293b;">${formatBoxText(ageLim)}</div>
+    </div>
+    <div style="padding: 12px; border-bottom: 1px solid #cbd5e1;">
+      <h3 style="margin: 0 0 8px 0; color: #b91c1c; font-size: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">Eligibility Details</h3>
+      <div style="font-size: 14px; line-height: 1.6; color: #1e293b;">${formatBoxText(elig)}</div>
+    </div>
+    <div style="padding: 14px; display: flex; flex-wrap: wrap; gap: 10px; background: #f8fafc;">
+      ${applyUrl ? `<a href="${escapeHtml(applyUrl)}" target="_blank" style="background: #2563eb; color: #fff; padding: 10px 16px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">Apply Online / Official Link</a>` : ""}
+      ${pdfUrl ? `<a href="${escapeHtml(pdfUrl)}" target="_blank" style="background: #dc2626; color: #fff; padding: 10px 16px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">Download Notification PDF</a>` : ""}
+    </div>
+  </div>
+`;
+      
       document.getElementById("singlePostBody").innerHTML = bodyHtml;
 
       const related = allPosts.filter(p => p.idx !== index).slice(0, 3);
